@@ -108,6 +108,7 @@
     ["samples", "circle-color"],
     ["events-point", "circle-color"],
     ["events-marker", "circle-color"],
+    ["highlight-shape", "line-color"],
   ];
   let colourMode = "age";
 
@@ -200,7 +201,8 @@
   const byEventId = new Map(events.map((f) => [f.properties.eid, f]));
 
   /* The event-ages layer is points only: line and polygon events are drawn
-   * at their representative (mean sample) location. Their moraine line or
+   * on their landform, at the point nearest the mean sample location (set in
+   * the build). Selecting one highlights the whole landform. Their moraine line or
    * landform polygon, coloured by the event age, belongs to the landform
    * layer (group "landforms" below). */
   const eventMarkers = events
@@ -320,6 +322,15 @@
       paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 9, 14, 14], "line-opacity": 0.9, "line-blur": 1 },
     },
     {
+      // The selected event's moraine or landform outline in its colour, on top of
+      // the glow, so it shows also while the landform layer is off.
+      id: "highlight-shape",
+      type: "line",
+      source: "highlight",
+      filter: ["!=", ["geometry-type"], "Point"],
+      paint: { "line-color": ageColour, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.6, 14, 3.5] },
+    },
+    {
       id: "highlight-point",
       type: "circle",
       source: "highlight",
@@ -401,9 +412,9 @@
     if (kind === "event") {
       const members = (feature.properties.samples || []).map((id) => byDateId.get(id));
       const marker = feature.properties.geom === "point" ? null : eventMarkers.find((m) => m.id === feature.id);
-      // The moraine or landform only while the landform layer shows it.
-      const shape = feature.properties.geom === "point" || visible.landforms ? feature : null;
-      highlight([shape, marker, ...members]);
+      // With its moraine or landform, also when the landform layer is off, so the
+      // point is seen to stand for the whole landform and not one spot.
+      highlight([feature, marker, ...members]);
     } else {
       highlight([feature]);
     }

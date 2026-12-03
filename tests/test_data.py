@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import re
 import unittest
 from pathlib import Path
@@ -68,6 +69,26 @@ class CoreData(unittest.TestCase):
             p = event["properties"]
             self.assertLessEqual(p["age_lo"], p["age"])
             self.assertLessEqual(p["age"], p["age_hi"])
+
+    def test_line_events_shown_on_their_moraine(self):
+        # The point of a moraine event sits on the moraine (within ~5 m), not
+        # at the mean sample location between several ridges.
+        def segments(geometry):
+            lines = geometry["coordinates"] if geometry["type"] == "MultiLineString" else [geometry["coordinates"]]
+            for line in lines:
+                yield from zip(line, line[1:])
+
+        def distance(p, a, b):
+            (px, py), (ax, ay), (bx, by) = p, a, b
+            dx, dy = bx - ax, by - ay
+            t = 0 if dx == dy == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+            return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+        for event in self.events:
+            if event["geometry"]["type"] in ("LineString", "MultiLineString"):
+                rep = event["properties"]["rep"]
+                gap = min(distance(rep, a, b) for a, b in segments(event["geometry"]))
+                self.assertLess(gap, 5e-5, event["properties"]["eid"])
 
     def test_event_ids_unique(self):
         ids = [f["properties"]["eid"] for f in self.events]
@@ -144,6 +165,24 @@ class BuildHelpers(unittest.TestCase):
         self.assertEqual(expand("Ivy-Ochs et al., 1996, 2006b"), ["Ivy-Ochs et al., 1996", "Ivy-Ochs et al., 2006b"])
         self.assertEqual(expand("Hormes et al., 2008, Longhi et al., 2024"), ["Hormes et al., 2008", "Longhi et al., 2024"])
         self.assertEqual(expand("Bichler et al., 2016; Wirsig et al., 2017"), ["Bichler et al., 2016", "Wirsig et al., 2017"])
+
+    def test_on_geometry(self):
+        from shapely.geometry import LineString, MultiLineString, Point, Polygon
+
+        on = self.build.on_geometry
+        # Mean between two lateral moraines: moved onto the nearer one.
+        moraines = MultiLineString([[(7.0, 46.0), (7.0, 46.1)], [(7.02, 46.0), (7.02, 46.1)]])
+        moved = on(moraines, Point(7.009, 46.05))
+        self.assertAlmostEqual(moved.x, 7.0)
+        self.assertAlmostEqual(moved.y, 46.05)
+        # A mean inside a polygon stays.
+        box = Polygon([(7, 46), (7.1, 46), (7.1, 46.1), (7, 46.1)])
+        self.assertTrue(on(box, Point(7.05, 46.05)).equals(Point(7.05, 46.05)))
+        # Nearest on the ground, not in degrees: at 46 N a degree of longitude
+        # is ~0.69 of one of latitude, so the north-south line is the nearer
+        # one on the ground (6.2 km against 8.3 km), though not in degrees.
+        lines = MultiLineString([LineString([(7.0, 46.0), (7.0, 46.2)]), LineString([(7.0, 46.0), (7.2, 46.0)])])
+        self.assertAlmostEqual(on(lines, Point(7.09, 46.075)).x, 7.0)
 
     def test_ref_key_ignores_accents(self):
         self.assertEqual(self.build.ref_key("Akçar et al., 2011"), self.build.ref_key("Akcar et al., 2011"))

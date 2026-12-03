@@ -22,7 +22,8 @@ Sources:
   coordinates; the Excel files are the authoritative table.
 - Event ages: ``AlpIce-1_event_age_geometry`` (TCN point/line/polygon, 14C
   point), joined with ``AlpIce-1_event_ages`` for the sample count and the
-  representative (mean) location.
+  representative (mean) location, which the page shows moved onto the event's
+  moraine or landform (the nearest point to the mean, see ``on_geometry``).
 - Landform catalogue: ``AlpIce-1_landform_catalogue``, including the undated
   landforms mapped for completeness.
 
@@ -390,6 +391,28 @@ def split_names(value):
     return [s.strip() for s in re.split(r"[,;]\s*", str(value)) if s.strip()]
 
 
+def on_geometry(geometry, point):
+    """The point of ``geometry`` closest to ``point`` (lon/lat).
+
+    The published event point is the mean location of the event's samples.
+    When they lie on several moraine ridges, that mean falls between them,
+    where no landform is; the page shows the event on its landform instead,
+    at the spot nearest the mean. A mean inside a polygon stays where it is.
+    Distances are measured with longitude scaled by cos(latitude), so
+    "nearest" holds on the ground and not only in degrees.
+    """
+    from shapely import affinity
+    from shapely.ops import nearest_points
+
+    if geometry is None or geometry.is_empty or geometry.geom_type == "Point" or geometry.intersects(point):
+        return point
+    k = math.cos(math.radians(point.y))
+    scaled = affinity.scale(geometry, xfact=k, yfact=1, origin=(0, 0))
+    target = affinity.scale(point, xfact=k, yfact=1, origin=(0, 0))
+    nearest = nearest_points(scaled, target)[0]
+    return affinity.scale(nearest, xfact=1 / k, yfact=1, origin=(0, 0))
+
+
 def build_events(source: Path, samples):
     gis = source / GIS
     by_date = {f["properties"]["date_ID"]: f for f in samples}
@@ -397,7 +420,8 @@ def build_events(source: Path, samples):
     for f in samples:
         by_site.setdefault(f["properties"].get("site_ID"), []).append(f)
 
-    # Sample count and representative location per TCN event, from the event-age points.
+    # Sample count and representative (mean sample) location per TCN event, from the
+    # event-age points; the location is moved onto the event's landform below.
     tcn_points = read_shp(gis / "AlpIce-1_event_ages/AlpIce1_TCN_event_ages.shp")
     tcn_extra = {r.site_ID: r for r in tcn_points.itertuples()}
 
@@ -437,7 +461,7 @@ def build_events(source: Path, samples):
                 extra = tcn_extra.get(props["site_ID"])
                 if extra is not None:
                     props["sample_no"] = clean(extra.sample_no)
-                    rep = extra.geometry
+                    rep = on_geometry(row.geometry, extra.geometry)
                 else:
                     rep = row.geometry.representative_point()
                 age = number(props.get("e_age"))
